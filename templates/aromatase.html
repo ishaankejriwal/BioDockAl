@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Aromatase Model</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <img src="..assets/logo (1).png" alt="Logo">
+        <h1>Bioactivity Prediction App (Aromatase)</h1>
+        <p>This app allows you to predict the bioactivity towards inhibiting the <em>Aromatase</em> enzyme. <em>Aromatase</em> is a drug target for Alzheimer's disease.</p>
+        <p><strong>Credits</strong></p>
+        <ul>
+            <li>App built in <strong>Python</strong> + <strong>Flask</strong> by <a href="https://medium.com/@chanin.nantasenamat">Chanin Nantasenamat</a> (aka <a href="http://youtube.com/dataprofessor">Data Professor</a>)</li>
+            <li>Descriptor calculated using <a href="http://www.yapcwsoft.com/dd/padeldescriptor/">PaDEL-Descriptor</a> [[<a href="https://doi.org/10.1002/jcc.21707">Read the Paper</a>]]</li>
+        </ul>
+        <form action="aromatase.html" method="post" enctype="multipart/form-data">
+            <label for="file">Upload your CSV data</label>
+            <input type="file" name="file" id="file">
+            <button type="submit">Predict</button>
+        </form>
+        <p><a href="https://raw.githubusercontent.com/dataprofessor/bioactivity-prediction-app/main/example_acetylcholinesterase.txt">Example input file</a></p>
+        {% if tables %}
+        <h2>Prediction Results</h2>
+        {{ tables|safe }}
+        {{ download_link|safe }}
+        {% endif %}
+        {% if error %}
+        <p style="color:red;">{{ error }}</p>
+        {% endif %}
+    </div>
+</body>
+</html>

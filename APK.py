@@ -1,28 +1,27 @@
-import streamlit as st
-import pandas as pd
-from PIL import Image
 import os
 import base64
 import pickle
+import tempfile
+import streamlit as st
+import pandas as pd
 from padelpy import padeldescriptor
 from rdkit import Chem
-from rdkit.Chem import Descriptors, Draw, AllChem
-from rdkit import DataStructs
-from rdkit.Chem.Draw import SimilarityMaps
+from rdkit.Chem import Descriptors
 import matplotlib.pyplot as plt
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
 class APKApp:
-    def desc_calc(self):
-        input_dir = 'molecule.smi'
-        output_file = 'Anaplastic_Lymphoma_Kinase_descriptors_calculated_output.csv'
-        descriptors_xml = 'assets/PubchemFingerprinter.xml'
+    def desc_calc(self, input_path, output_path):
+        descriptors_xml = os.path.join(BASE_DIR, 'assets', 'PubchemFingerprinter.xml')
 
         padeldescriptor(
             removesalt=True,
             standardizenitro=True,
             fingerprints=True,
-            mol_dir=input_dir,
-            d_file=output_file,
+            mol_dir=input_path,
+            d_file=output_path,
             descriptortypes=descriptors_xml,
             headless=True,
         )
@@ -40,15 +39,23 @@ class APKApp:
         for smiles in smiles_list:
             mw, logp, h_donors, h_acceptors = self.calculate_lipinski(smiles)
             lipinski_data.append([smiles, mw, logp, h_donors, h_acceptors])
-        
-        lipinski_df = pd.DataFrame(lipinski_data, columns=['SMILES', 'Molecular Weight', 'LogP', 'H Donors', 'H Acceptors'])
+
+        lipinski_df = pd.DataFrame(
+            lipinski_data,
+            columns=['SMILES', 'Molecular Weight', 'LogP', 'H Donors', 'H Acceptors'],
+        )
         return lipinski_df
 
     def highlight_lipinski_violations(self, df):
         def highlight(row):
-            if row['Molecular Weight'] > 500 or row['LogP'] > 5 or row['H Donors'] > 5 or row['H Acceptors'] > 10:
-                return ['background-color: red']*len(row)
-            return ['']*len(row)
+            if (
+                row['Molecular Weight'] > 500
+                or row['LogP'] > 5
+                or row['H Donors'] > 5
+                or row['H Acceptors'] > 10
+            ):
+                return ['background-color: red'] * len(row)
+            return [''] * len(row)
 
         return df.style.apply(highlight, axis=1)
 
@@ -59,7 +66,9 @@ class APKApp:
         return href
 
     def build_model(self, input_data):
-        load_model = pickle.load(open('APK_files/Anaplastic_Lymphoma_Kinase_model.pkl', 'rb'))
+        model_path = os.path.join(BASE_DIR, 'APK_files', 'Anaplastic_Lymphoma_Kinase_model.pkl')
+        with open(model_path, 'rb') as f:
+            load_model = pickle.load(f)
         prediction = load_model.predict(input_data)
         st.header('**Prediction output**')
         prediction_output = pd.Series(prediction, name='pIC50')
@@ -68,18 +77,16 @@ class APKApp:
         st.write(df)
         st.markdown(self.filedownload(df), unsafe_allow_html=True)
 
-        # Plot the histogram of predicted pIC50 values
         self.plot_predicted_pIC50(prediction_output)
 
     def plot_predicted_pIC50(self, predictions):
-        plt.figure()
-        plt.hist(predictions, bins=10, color='skyblue', edgecolor='black')
-        plt.title('Distribution of Predicted pIC50 Values')
-        plt.xlabel('pIC50')
-        plt.ylabel('Frequency')
-        st.pyplot(plt)
-
-    
+        fig, ax = plt.subplots()
+        ax.hist(predictions, bins=10, color='skyblue', edgecolor='black')
+        ax.set_title('Distribution of Predicted pIC50 Values')
+        ax.set_xlabel('pIC50')
+        ax.set_ylabel('Frequency')
+        st.pyplot(fig)
+        plt.close(fig)
 
     def run(self):
         st.markdown("""
@@ -95,14 +102,24 @@ class APKApp:
             """)
 
         if st.sidebar.button('Predict'):
+            if uploaded_file is None:
+                st.warning("Please upload an input `.txt` file in the sidebar first.")
+                return
+
             self.load_data = pd.read_table(uploaded_file, sep=' ', header=None)
-            self.load_data.to_csv('molecule.smi', sep='\t', header=False, index=False)
 
             st.header('**Original input data**')
             st.write(self.load_data)
 
-            with st.spinner("Calculating descriptors..."):
-                self.desc_calc()
+            with tempfile.TemporaryDirectory() as tmpdir:
+                smi_path = os.path.join(tmpdir, 'molecule.smi')
+                desc_output_path = os.path.join(tmpdir, 'Anaplastic_Lymphoma_Kinase_descriptors_calculated_output.csv')
+                self.load_data.to_csv(smi_path, sep='\t', header=False, index=False)
+
+                with st.spinner("Calculating descriptors..."):
+                    self.desc_calc(smi_path, desc_output_path)
+
+                desc = pd.read_csv(desc_output_path)
 
             st.header("**Lipinski's Rule of Five Descriptors**")
             smiles_list = self.load_data[0].tolist()
@@ -110,23 +127,21 @@ class APKApp:
             st.write(self.highlight_lipinski_violations(lipinski_df))
 
             st.header('**Calculated molecular descriptors**')
-            desc = pd.read_csv('Anaplastic_Lymphoma_Kinase_descriptors_calculated_output.csv')
             st.write(desc)
             st.write(desc.shape)
 
             st.header('**Subset of descriptors from previously built models**')
-            Xlist = list(pd.read_csv('APK_files/Anaplastic_Lymphoma_Kinase_descriptor_list.csv').columns)
+            desc_list_path = os.path.join(BASE_DIR, 'APK_files', 'Anaplastic_Lymphoma_Kinase_descriptor_list.csv')
+            Xlist = list(pd.read_csv(desc_list_path).columns)
             desc_subset = desc[Xlist]
             st.write(desc_subset)
             st.write(desc_subset.shape)
 
             self.build_model(desc_subset)
-            
-            
         else:
             st.info('Upload input data in the sidebar to start!')
 
-# Run the application
+
 if __name__ == "__main__":
     app = APKApp()
     app.run()

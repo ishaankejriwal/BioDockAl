@@ -1,5 +1,17 @@
+import os
 import streamlit as st
 import requests
+
+
+def _get_nvidia_api_key():
+    try:
+        secret_key = st.secrets.get("NVIDIA_API_KEY")
+        if secret_key:
+            return secret_key
+    except Exception:
+        pass
+    return os.getenv("NVIDIA_API_KEY", "")
+
 
 class DiffDockApp:
     def run(self):
@@ -7,6 +19,14 @@ class DiffDockApp:
         # NVIDIA DiffDock App
         This app allows you to submit molecular docking jobs using NVIDIA's DiffDock.
         """)
+
+        api_key = _get_nvidia_api_key()
+        if not api_key:
+            api_key = st.text_input(
+                "NVIDIA NGC API Key",
+                type="password",
+                help="Set NVIDIA_API_KEY in deployment secrets/env vars, or enter a key here.",
+            )
 
         # File upload for PDB and SDF files
         pdb_file = st.file_uploader("Upload PDB file", type=['pdb'])
@@ -19,25 +39,27 @@ class DiffDockApp:
         trajectory = st.selectbox("Generate Trajectory?", options=["yes", "no"])
 
         if st.button('Run DiffDock'):
-            if pdb_file and sdf_file:
+            if not api_key:
+                st.error("NVIDIA API key is required. Configure NVIDIA_API_KEY in secrets or enter it above.")
+            elif pdb_file and sdf_file:
                 try:
-                    # Run the DiffDock job by calling the API
-                    result = self.submit_diffdock_job(pdb_file, sdf_file, poses, divisions, steps, trajectory)
+                    with st.spinner("Submitting DiffDock job to NVIDIA API..."):
+                        result = self.submit_diffdock_job(
+                            api_key, pdb_file, sdf_file, poses, divisions, steps, trajectory
+                        )
                     st.success('Job submitted successfully!')
-                    st.json(result)  # Display the result as JSON
+                    st.json(result)
                 except Exception as e:
                     st.error(f"Error: {e}")
             else:
                 st.warning("Please upload both PDB and SDF files.")
 
-    def submit_diffdock_job(self, pdb_file, sdf_file, poses, divisions, steps, trajectory):
-        # Assuming we have the same authentication and API setup as earlier
+    def submit_diffdock_job(self, api_key, pdb_file, sdf_file, poses, divisions, steps, trajectory):
         url = "https://health.api.nvidia.com/v1/biology/mit/diffdock"
-        header_auth = "Bearer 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"
+        header_auth = f"Bearer {api_key}"
 
-        # Upload PDB and SDF files to the server (same process as before)
-        pdb_asset_id = self._upload_asset(pdb_file)
-        sdf_asset_id = self._upload_asset(sdf_file)
+        pdb_asset_id = self._upload_asset(api_key, pdb_file)
+        sdf_asset_id = self._upload_asset(api_key, sdf_file)
 
         payload = {
             "pdb_asset_id": pdb_asset_id,
@@ -57,11 +79,10 @@ class DiffDockApp:
         response.raise_for_status()
         return response.json()
 
-    def _upload_asset(self, input_file):
-        # Implement the file upload logic as before
+    def _upload_asset(self, api_key, input_file):
         assets_url = "https://api.nvcf.nvidia.com/v2/nvcf/assets"
         headers = {
-            "Authorization": "Bearer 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",
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
             "accept": "application/json",
         }
@@ -80,7 +101,6 @@ class DiffDockApp:
         asset_url = response.json()["uploadUrl"]
         asset_id = response.json()["assetId"]
 
-        # Upload the file
-        response = requests.put(asset_url, data=input_file.read(), headers=s3_headers, timeout=300)
+        response = requests.put(asset_url, data=input_file.getvalue(), headers=s3_headers, timeout=300)
         response.raise_for_status()
         return asset_id

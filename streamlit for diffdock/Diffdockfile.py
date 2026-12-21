@@ -1,6 +1,6 @@
 import os
-import streamlit as st
 import requests
+import streamlit as st
 
 
 def _get_nvidia_api_key():
@@ -17,7 +17,7 @@ class DiffDockApp:
     def run(self):
         st.markdown("""
         # NVIDIA DiffDock App
-        This app allows you to submit molecular docking jobs using NVIDIA's DiffDock.
+        This app allows you to submit molecular docking jobs using NVIDIA's DiffDock NIM API.
         """)
 
         api_key = _get_nvidia_api_key()
@@ -28,76 +28,64 @@ class DiffDockApp:
                 help="Set NVIDIA_API_KEY in deployment secrets/env vars, or enter a key here.",
             )
 
-        pdb_file = st.file_uploader("Upload PDB file", type=['pdb'])
-        sdf_file = st.file_uploader("Upload SDF file", type=['sdf'])
+        pdb_file = st.file_uploader("Upload PDB file", type=["pdb"])
+        sdf_file = st.file_uploader("Upload SDF file", type=["sdf"])
 
-        poses = st.number_input("Number of Poses", min_value=1, value=10)
-        divisions = st.number_input("Number of Divisions", min_value=1, value=5)
-        steps = st.number_input("Number of Steps", min_value=1, value=100)
-        trajectory = st.selectbox("Generate Trajectory?", options=["yes", "no"])
+        poses = st.number_input("Number of Poses", min_value=1, max_value=40, value=5)
+        divisions = st.number_input("Time Divisions", min_value=1, max_value=50, value=20)
+        steps = st.number_input("Number of Steps", min_value=1, max_value=100, value=18)
+        trajectory = st.selectbox("Generate Trajectory?", options=["no", "yes"])
 
-        if st.button('Run DiffDock'):
+        if st.button("Run DiffDock"):
             if not api_key:
                 st.error("NVIDIA API key is required.")
             elif pdb_file and sdf_file:
                 try:
+                    pdb_text = pdb_file.getvalue().decode("utf-8", errors="ignore")
+                    sdf_text = sdf_file.getvalue().decode("utf-8", errors="ignore")
                     result = self.submit_diffdock_job(
-                        api_key, pdb_file, sdf_file, poses, divisions, steps, trajectory
+                        api_key=api_key,
+                        pdb_text=pdb_text,
+                        sdf_text=sdf_text,
+                        poses=int(poses),
+                        divisions=int(divisions),
+                        steps=int(steps),
+                        save_trajectory=(trajectory == "yes"),
                     )
-                    st.success('Job submitted successfully!')
-                    st.json(result)
+                    st.success("Docking completed successfully!")
+                    st.json({k: v for k, v in result.items() if k not in ("protein", "trajectory")})
+                except requests.exceptions.HTTPError as e:
+                    detail = e.response.text if e.response is not None else ""
+                    st.error(f"HTTP Error: {e}\n\n{detail}")
                 except Exception as e:
                     st.error(f"Error: {e}")
             else:
                 st.warning("Please upload both PDB and SDF files.")
 
-    def submit_diffdock_job(self, api_key, pdb_file, sdf_file, poses, divisions, steps, trajectory):
+    def submit_diffdock_job(self, api_key, pdb_text, sdf_text, poses, divisions, steps, save_trajectory):
         url = "https://health.api.nvidia.com/v1/biology/mit/diffdock"
-        header_auth = f"Bearer {api_key}"
 
-        pdb_asset_id = self._upload_asset(api_key, pdb_file)
-        sdf_asset_id = self._upload_asset(api_key, sdf_file)
+        atom_lines = [line for line in pdb_text.splitlines() if line.startswith("ATOM")]
+        if not atom_lines:
+            raise ValueError("Uploaded PDB file does not contain any ATOM records.")
+        protein_data = "\n".join(atom_lines)
 
         payload = {
-            "pdb_asset_id": pdb_asset_id,
-            "sdf_asset_id": sdf_asset_id,
-            "poses": poses,
-            "divisions": divisions,
+            "protein": protein_data,
+            "ligand": sdf_text,
+            "ligand_file_type": "sdf",
+            "num_poses": poses,
+            "time_divisions": divisions,
             "steps": steps,
-            "trajectory": trajectory,
+            "save_trajectory": save_trajectory,
         }
 
         headers = {
-            "Authorization": header_auth,
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
+            "Accept": "application/json",
         }
 
         response = requests.post(url, headers=headers, json=payload, timeout=300)
         response.raise_for_status()
         return response.json()
-
-    def _upload_asset(self, api_key, input_file):
-        assets_url = "https://api.nvcf.nvidia.com/v2/nvcf/assets"
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "accept": "application/json",
-        }
-        s3_headers = {
-            "x-amz-meta-nvcf-asset-description": "diffdock-file",
-            "content-type": "text/plain",
-        }
-        payload = {
-            "contentType": "text/plain",
-            "description": "diffdock-file",
-        }
-
-        response = requests.post(assets_url, headers=headers, json=payload, timeout=30)
-        response.raise_for_status()
-
-        asset_url = response.json()["uploadUrl"]
-        asset_id = response.json()["assetId"]
-
-        response = requests.put(asset_url, data=input_file.getvalue(), headers=s3_headers, timeout=300)
-        response.raise_for_status()
-        return asset_id
